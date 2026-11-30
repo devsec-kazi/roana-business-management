@@ -60,6 +60,7 @@ import {
 import { toast } from 'sonner';
 import { format } from 'date-fns';
 import { motion } from 'motion/react';
+import { generateInvoicePDF, toValidDate } from '../lib/pdf-utils';
 
 interface Customer {
   id: string;
@@ -553,12 +554,26 @@ export function CustomerManagement({ onMakeInvoice }: CustomerManagementProps) {
                     <div key={inv.id} className="bg-primary-foreground/5 border border-primary-foreground/10 rounded-xl p-4 hover:bg-primary-foreground/10 transition-colors">
                       <div className="flex justify-between items-start mb-2">
                         <span className="text-sm font-bold text-primary-foreground">{inv.invoiceNo}</span>
-                        <span className="text-[10px] text-primary-foreground/60">{format(inv.date.toDate(), 'MMM d, yyyy')}</span>
+                        <span className="text-[10px] text-primary-foreground/60">{format(toValidDate(inv.date), 'MMM d, yyyy')}</span>
                       </div>
                       <p className="text-xs text-primary-foreground/80 mb-3 truncate">{inv.customerName}</p>
                       <div className="flex justify-between items-center">
-                        <span className="text-sm font-bold">{inv.totalAmount.toLocaleString()} BDT</span>
-                        <Button variant="ghost" size="sm" className="h-8 text-[10px] text-primary-foreground hover:text-primary-foreground hover:bg-primary-foreground/10 font-bold uppercase px-2">
+                        <span className="text-sm font-bold">{Number(inv.totalAmount || 0).toLocaleString()} BDT</span>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={async () => {
+                            try {
+                              const customer = customers.find(c => c.customerId === inv.customerId);
+                              const fileName = await generateInvoicePDF(inv, customer);
+                              toast.success(`Downloaded ${fileName}`);
+                            } catch (error) {
+                              console.error("PDF Generation Error:", error);
+                              toast.error(`Failed to generate PDF: ${error instanceof Error ? error.message : 'Unknown error'}`);
+                            }
+                          }}
+                          className="h-8 text-[10px] text-primary-foreground hover:text-primary-foreground hover:bg-primary-foreground/10 font-bold uppercase px-2"
+                        >
                           View PDF
                         </Button>
                       </div>

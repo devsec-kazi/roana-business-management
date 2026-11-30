@@ -64,17 +64,9 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { format } from 'date-fns';
-import { jsPDF } from 'jspdf';
-import autoTable from 'jspdf-autotable';
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from '../lib/utils';
-
-// Extend jsPDF with autotable
-declare module 'jspdf' {
-  interface jsPDF {
-    autoTable: (options: any) => jsPDF;
-  }
-}
+import { generateInvoicePDF, toValidDate } from '../lib/pdf-utils';
 
 interface Customer {
   id: string;
@@ -373,330 +365,69 @@ export function InvoiceGenerator({
 
   const generatePDF = async (invoiceData?: Invoice) => {
     const currentInvoiceNo = invoiceData ? invoiceData.invoiceNo : invoiceNo;
-    const currentCustomer = invoiceData 
-      ? customers.find(c => c.customerId === invoiceData.customerId) 
+    const matchedCustomer = invoiceData
+      ? customers.find(c => c.customerId === invoiceData.customerId)
       : selectedCustomer;
-    const currentItems = invoiceData ? invoiceData.items : items;
-    const currentTotal = invoiceData ? invoiceData.totalAmount : totalAmount;
-    const currentDate = invoiceData ? (invoiceData.date instanceof Timestamp ? invoiceData.date.toDate() : invoiceData.date) : new Date();
+
+    const currentCustomer = matchedCustomer || (invoiceData ? {
+      id: invoiceData.customerId,
+      customerId: invoiceData.customerId || 'N/A',
+      name: invoiceData.customerName || 'Client',
+      address: 'N/A',
+      mobile: 'N/A',
+      email: '',
+      type: invoiceData.customerType || 'Regular'
+    } : null);
 
     if (!currentCustomer) {
       toast.error("Customer information missing");
       return false;
     }
 
+    const currentItems = invoiceData ? invoiceData.items : items;
+    const currentTotal = invoiceData ? invoiceData.totalAmount : totalAmount;
+    const currentDate = invoiceData ? toValidDate(invoiceData.date) : new Date();
+
+    const advAmt = invoiceData?.advanceAmount !== undefined
+      ? invoiceData.advanceAmount
+      : (advanceMode === 'percent'
+          ? Math.round((currentTotal * advancePercentage) / 100)
+          : manualAdvanceAmount);
+
+    const dueAmt = invoiceData?.dueAmount !== undefined
+      ? invoiceData.dueAmount
+      : Math.max(0, currentTotal - advAmt);
+
+    const advPercentRepr = invoiceData?.advancePercentage !== undefined
+      ? invoiceData.advancePercentage
+      : (advanceMode === 'percent'
+          ? advancePercentage
+          : (currentTotal > 0 ? Math.round((manualAdvanceAmount / currentTotal) * 100) : 0));
+
     try {
-      const pdfDoc = new jsPDF();
-      
-      const settingsRef = doc(db, 'settings', 'app');
-      const settingsSnap = await getDoc(settingsRef);
-      const appSettings = settingsSnap.exists() ? settingsSnap.data() : {
-        companyName: "Roana Gown & Glory",
-        companyAddress: "Mirpur 12, Dhaka, Bangladesh",
-        bkashNumber: "01892799997",
-        companyLogo: "",
-        bkashLogo: "",
-        bankName: "Dutch-Bangla Bank",
-        bankAccountName: "Roana Gown & Glory",
-        bankAccountNumber: "2111100616555",
-        bankRoutingNumber: "090263581",
-        bankBranch: "Pallabi Branch, Dhaka"
-      };
-      
-      const companyName = appSettings.companyName;
-      const companyAddress = appSettings.companyAddress;
-      const bkashNumber = appSettings.bkashNumber;
-      const companyLogo = appSettings.companyLogo;
-      const bkashLogo = appSettings.bkashLogo;
-      const bankName = appSettings.bankName || 'Dutch-Bangla Bank';
-      const bankAccountName = appSettings.bankAccountName || 'Roana Gown & Glory';
-      const bankAccountNumber = appSettings.bankAccountNumber || '2111100616555';
-      const bankRoutingNumber = appSettings.bankRoutingNumber || '090263581';
-      const bankBranch = appSettings.bankBranch || 'Pallabi Branch, Dhaka';
-
-      pdfDoc.setFillColor(197, 160, 40);
-      pdfDoc.rect(0, 0, 210, 65, 'F');
-      pdfDoc.setFillColor(255, 255, 255);
-      pdfDoc.rect(0, 65, 210, 1, 'F');
-      const headerTextX = 65;
-      const headerTextWidth = 120;
-
-      if (companyLogo) {
-        try {
-          pdfDoc.addImage(companyLogo, 'PNG', 15, 12, 40, 40);
-        } catch (e) {
-          console.error("Error adding logo to PDF:", e);
-          pdfDoc.setFillColor(255, 255, 255);
-          pdfDoc.circle(35, 32, 18, 'F');
-          pdfDoc.setTextColor(0, 0, 0);
-          pdfDoc.setFontSize(22);
-          pdfDoc.setFont("helvetica", "bold");
-          pdfDoc.text(companyName.charAt(0), 35, 35, { align: 'center' });
-        }
-      } else {
-        pdfDoc.setFillColor(255, 255, 255);
-        pdfDoc.circle(35, 32, 18, 'F');
-        pdfDoc.setTextColor(0, 0, 0);
-        pdfDoc.setFontSize(22);
-        pdfDoc.setFont("helvetica", "bold");
-        pdfDoc.text(companyName.charAt(0), 35, 35, { align: 'center' });
-      }
-
-      pdfDoc.setFont("helvetica", "bold");
-      pdfDoc.setFontSize(22);
-      pdfDoc.setTextColor(255, 255, 255);
-      pdfDoc.text("ROANA GOWN & GLORY", headerTextX, 26, { maxWidth: 135, align: 'left' });
-      
-      pdfDoc.setFont("helvetica", "normal");
-      pdfDoc.setFontSize(10);
-      pdfDoc.setTextColor(255, 255, 255);
-      pdfDoc.text(companyAddress, headerTextX, 36, { maxWidth: headerTextWidth });
-      pdfDoc.text(`Phone: ${bkashNumber} | Email: roanagown@gmail.com`, headerTextX, 45, { maxWidth: headerTextWidth });
-      pdfDoc.text(`Web: www.roanagownglory.com`, headerTextX, 52, { maxWidth: headerTextWidth });
-
-      pdfDoc.setTextColor(0, 0, 0);
-      pdfDoc.setFontSize(32);
-      pdfDoc.setFont("helvetica", "bold");
-      pdfDoc.text("SALES MEMO", 15, 90);
-      
-      pdfDoc.setFontSize(11);
-      pdfDoc.setFont("helvetica", "bold");
-      pdfDoc.text(`INVOICE NO:`, 15, 102);
-      pdfDoc.setFont("helvetica", "normal");
-      pdfDoc.text(currentInvoiceNo, 45, 102);
-      
-      pdfDoc.setFont("helvetica", "bold");
-      pdfDoc.text(`ISSUE DATE:`, 15, 108);
-      pdfDoc.setFont("helvetica", "normal");
-      pdfDoc.text(format(currentDate, 'PPP').toUpperCase(), 45, 108);
-      
-      if (currentCustomer?.type === 'VIP') {
-        pdfDoc.setFillColor(0, 0, 0);
-        pdfDoc.rect(15, 114, 45, 10, 'F');
-        const starX = 20;
-        const starY = 119;
-        pdfDoc.setDrawColor(255, 255, 255);
-        pdfDoc.setLineWidth(0.5);
-        pdfDoc.line(starX, starY - 2, starX + 1, starY + 2);
-        pdfDoc.line(starX + 1, starY + 2, starX - 2, starY - 0.5);
-        pdfDoc.line(starX - 2, starY - 0.5, starX + 2, starY - 0.5);
-        pdfDoc.line(starX + 2, starY - 0.5, starX - 1, starY + 2);
-        pdfDoc.line(starX - 1, starY + 2, starX, starY - 2);
-
-        pdfDoc.setTextColor(255, 255, 255);
-        pdfDoc.setFont("helvetica", "bold");
-        pdfDoc.setFontSize(10);
-        pdfDoc.text("VIP CLIENT", 36, 120.5, { align: 'center' });
-        pdfDoc.setTextColor(0, 0, 0);
-      }
-
-      const payStatus = invoiceData?.paymentStatus ?? 'Due';
-
-      if (payStatus === 'Paid') {
-        pdfDoc.setDrawColor(34, 197, 94);
-        pdfDoc.setLineWidth(1.2);
-        pdfDoc.roundedRect(87, 69, 36, 12, 1.5, 1.5, 'D');
-        pdfDoc.setLineWidth(0.4);
-        pdfDoc.roundedRect(88.5, 70.5, 33, 9, 1, 1, 'D');
-        
-        pdfDoc.setTextColor(34, 197, 94);
-        pdfDoc.setFontSize(13);
-        pdfDoc.setFont("helvetica", "bold");
-        pdfDoc.text("PAID", 105, 77.5, { align: 'center' });
-        pdfDoc.setTextColor(0, 0, 0);
-      } else {
-        pdfDoc.setDrawColor(220, 38, 38);
-        pdfDoc.setLineWidth(1.2);
-        pdfDoc.roundedRect(87, 69, 36, 12, 1.5, 1.5, 'D');
-        pdfDoc.setLineWidth(0.4);
-        pdfDoc.roundedRect(88.5, 70.5, 33, 9, 1, 1, 'D');
-        
-        pdfDoc.setTextColor(220, 38, 38);
-        pdfDoc.setFontSize(13);
-        pdfDoc.setFont("helvetica", "bold");
-        pdfDoc.text("DUE", 105, 77.5, { align: 'center' });
-        pdfDoc.setTextColor(0, 0, 0);
-      }
-
-      pdfDoc.setFillColor(248, 250, 252);
-      pdfDoc.rect(120, 80, 75, 50, 'F');
-      pdfDoc.setDrawColor(226, 232, 240);
-      pdfDoc.rect(120, 80, 75, 50);
-      
-      pdfDoc.setFont("helvetica", "bold");
-      pdfDoc.setFontSize(10);
-      pdfDoc.setTextColor(100, 116, 139);
-      pdfDoc.text("BILLING TO", 127, 90);
-      
-      pdfDoc.setFontSize(16);
-      pdfDoc.setTextColor(0, 0, 0);
-      pdfDoc.text(currentCustomer?.name || "N/A", 127, 100);
-      
-      pdfDoc.setFontSize(10);
-      pdfDoc.setFont("helvetica", "normal");
-      pdfDoc.setTextColor(71, 85, 105);
-      pdfDoc.text(`Client ID: ${currentCustomer?.customerId || "N/A"}`, 127, 108);
-      pdfDoc.text(`Mobile: ${currentCustomer?.mobile || "N/A"}`, 127, 114);
-      pdfDoc.text(currentCustomer?.address || "N/A", 127, 120, { maxWidth: 60 });
-
-      const tableData = currentItems.map(item => [
-        item.product,
-        item.category,
-        item.quantity.toString(),
-        item.costPerProduct.toLocaleString(),
-        item.total.toLocaleString()
-      ]);
-
-      autoTable(pdfDoc, {
-        startY: 140,
-        head: [['DESCRIPTION', 'CATEGORY', 'QTY', 'PRICE (BDT)', 'TOTAL (BDT)']],
-        body: tableData,
-        theme: 'grid',
-        headStyles: { 
-          fillColor: [197, 160, 40],
-          textColor: [255, 255, 255],
-          fontSize: 9,
-          fontStyle: 'bold',
-          halign: 'center',
-          valign: 'middle',
-          minCellHeight: 12
+      const fileName = await generateInvoicePDF(
+        {
+          invoiceNo: currentInvoiceNo,
+          customerId: currentCustomer.customerId,
+          customerName: currentCustomer.name,
+          customerType: currentCustomer.type || 'Regular',
+          date: currentDate,
+          items: currentItems,
+          totalAmount: currentTotal,
+          advancePercentage: advPercentRepr,
+          advanceAmount: advAmt,
+          dueAmount: dueAmt,
+          paymentStatus: invoiceData?.paymentStatus ?? 'Due',
         },
-        bodyStyles: { 
-          fontSize: 9,
-          textColor: [30, 41, 59],
-          minCellHeight: 10,
-          valign: 'middle'
-        },
-        columnStyles: {
-          0: { cellWidth: 75, halign: 'left' },
-          1: { cellWidth: 30, halign: 'center' },
-          2: { cellWidth: 15, halign: 'center' },
-          3: { cellWidth: 35, halign: 'right' },
-          4: { cellWidth: 35, halign: 'right', fontStyle: 'bold' }
-        },
-        margin: { left: 15, right: 15 },
-        didDrawPage: (data) => {
-          pdfDoc.setFontSize(8);
-          pdfDoc.setTextColor(150, 150, 150);
-          pdfDoc.text("Roana Gown & Glory - Professional Sales Memo", 105, 285, { align: 'center' });
-        }
-      });
-
-      let finalY = (pdfDoc as any).lastAutoTable.finalY + 15;
-      if (finalY > 210) {
-        pdfDoc.addPage();
-        finalY = 30;
+        currentCustomer
+      );
+      if (invoiceData && invoiceData.id !== 'temp') {
+        toast.success(`Downloaded ${fileName}`);
       }
-
-      const summaryX = 130;
-      
-      pdfDoc.setFont("helvetica", "bold");
-      pdfDoc.setFontSize(10);
-      pdfDoc.setTextColor(100, 116, 139);
-      pdfDoc.text("SUBTOTAL:", summaryX, finalY);
-      pdfDoc.setTextColor(0, 0, 0);
-      pdfDoc.text(`${currentTotal.toLocaleString()} BDT`, 195, finalY, { align: 'right' });
-
-      const advAmt = invoiceData?.advanceAmount !== undefined 
-        ? invoiceData.advanceAmount 
-        : (advanceMode === 'percent' 
-            ? Math.round((currentTotal * advancePercentage) / 100) 
-            : manualAdvanceAmount);
-
-      const dueAmt = invoiceData?.dueAmount !== undefined 
-        ? invoiceData.dueAmount 
-        : Math.max(0, currentTotal - advAmt);
-
-      const advPercentRepr = invoiceData?.advancePercentage !== undefined 
-        ? invoiceData.advancePercentage 
-        : (advanceMode === 'percent' 
-            ? advancePercentage 
-            : (currentTotal > 0 ? Math.round((manualAdvanceAmount / currentTotal) * 100) : 0));
-
-      pdfDoc.setTextColor(100, 116, 139);
-      pdfDoc.text(`ADVANCE (${advPercentRepr}%):`, summaryX, finalY + 8);
-      pdfDoc.setTextColor(0, 0, 0);
-      pdfDoc.text(`${advAmt.toLocaleString()} BDT`, 195, finalY + 8, { align: 'right' });
-
-      pdfDoc.setDrawColor(226, 232, 240);
-      pdfDoc.setLineWidth(0.1);
-      pdfDoc.line(summaryX, finalY + 12, 195, finalY + 12);
-
-      pdfDoc.setFontSize(11);
-      pdfDoc.setTextColor(0, 0, 0);
-      pdfDoc.text(payStatus === 'Paid' ? "TOTAL PAID:" : "DUE AMOUNT:", summaryX, finalY + 18);
-      
-      if (payStatus === 'Paid') {
-        pdfDoc.setTextColor(34, 197, 94);
-      } else {
-        pdfDoc.setTextColor(220, 38, 38);
-      }
-      pdfDoc.text(`${(payStatus === 'Paid' ? currentTotal : dueAmt).toLocaleString()} BDT`, 195, finalY + 18, { align: 'right' });
-
-      const paymentInfoY = finalY + 30;
-      const leftBoxX = 15;
-      const rightBoxX = 105;
-      const infoBoxWidth = 90;
-      const infoBoxHeight = 36;
-
-      pdfDoc.setFillColor(255, 255, 255);
-      pdfDoc.setDrawColor(220, 220, 220);
-      pdfDoc.setLineWidth(0.4);
-      pdfDoc.roundedRect(leftBoxX, paymentInfoY, infoBoxWidth, infoBoxHeight, 2, 2, 'FD');
-      pdfDoc.roundedRect(rightBoxX, paymentInfoY, infoBoxWidth, infoBoxHeight, 2, 2, 'FD');
-
-      pdfDoc.setTextColor(0, 0, 0);
-      pdfDoc.setFont("helvetica", "bold");
-      pdfDoc.setFontSize(10);
-      pdfDoc.text("bKash Payment Information", leftBoxX + 5, paymentInfoY + 8);
-      pdfDoc.text("Bank Transfer Information", rightBoxX + 5, paymentInfoY + 8);
-
-      pdfDoc.setFontSize(8.2);
-      pdfDoc.setFont("helvetica", "normal");
-      pdfDoc.setTextColor(64, 64, 64);
-      pdfDoc.text("Merchant Number:", leftBoxX + 5, paymentInfoY + 16);
-      pdfDoc.text(`A/C Name: ${bankAccountName}`, rightBoxX + 5, paymentInfoY + 16);
-      pdfDoc.text(`A/C No: ${bankAccountNumber}`, rightBoxX + 5, paymentInfoY + 22);
-      pdfDoc.text(`Bank: ${bankName}`, rightBoxX + 5, paymentInfoY + 28);
-      pdfDoc.text(`Branch: ${bankBranch}`, rightBoxX + 5, paymentInfoY + 34);
-
-      pdfDoc.setTextColor(226, 19, 110);
-      pdfDoc.setFont("helvetica", "bold");
-      pdfDoc.setFontSize(9.5);
-      pdfDoc.text(bkashNumber, leftBoxX + 5, paymentInfoY + 24);
-
-      pdfDoc.setTextColor(100, 100, 100);
-      pdfDoc.setFontSize(12);
-      pdfDoc.setFont("times", "italic");
-      pdfDoc.text(paymentNote || "Thank you!", 15, paymentInfoY + 50);
-      pdfDoc.setFontSize(9);
-      pdfDoc.setFont("courier", "normal");
-      pdfDoc.text("www.roanagownglory.com", 195, paymentInfoY + 50, { align: 'right' });
-
-      pdfDoc.setTextColor(150, 150, 150);
-      pdfDoc.setFontSize(8);
-      pdfDoc.text("Professionally generated by Roana Gown & Glory Management System", 105, 290, { align: 'center' });
-
-      const fileName = `${currentInvoiceNo}_${currentCustomer?.name || 'Invoice'}.pdf`;
-      try {
-        const blob = pdfDoc.output('blob');
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = fileName;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        setTimeout(() => URL.revokeObjectURL(url), 100);
-      } catch (e) {
-        console.warn("Download failed, trying fallback:", e);
-        pdfDoc.save(fileName);
-      }
-
       return true;
     } catch (error) {
       console.error("PDF Generation Error:", error);
-      toast.error("Failed to generate PDF. Check console for details.");
+      toast.error(`Failed to generate PDF: ${error instanceof Error ? error.message : 'Unknown error'}`);
       return false;
     }
   };
@@ -1363,8 +1094,8 @@ export function InvoiceGenerator({
                             </div>
                           </TableCell>
                           <TableCell className="text-primary">{inv.customerName}</TableCell>
-                          <TableCell className="text-primary">{format(inv.date.toDate(), 'PPP')}</TableCell>
-                          <TableCell className="font-bold text-primary">{inv.totalAmount.toLocaleString()} BDT</TableCell>
+                          <TableCell className="text-primary">{format(toValidDate(inv.date), 'PPP')}</TableCell>
+                          <TableCell className="font-bold text-primary">{Number(inv.totalAmount || 0).toLocaleString()} BDT</TableCell>
                           <TableCell>
                             <div className="flex flex-col gap-1">
                               <span className="px-2 py-1 rounded-full bg-muted text-[10px] font-bold text-primary uppercase w-fit">

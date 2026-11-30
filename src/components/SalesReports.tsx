@@ -29,6 +29,8 @@ type PaymentMethodFilter = 'all' | 'cash' | 'bank' | 'bkash';
 
 function asDate(value: SalesInvoice['date']): Date {
   if (value instanceof Timestamp) return value.toDate();
+  if (value && typeof (value as any).toDate === 'function') return (value as any).toDate();
+  if (value && typeof (value as any).seconds === 'number') return new Date((value as any).seconds * 1000);
   return value instanceof Date ? value : new Date(value);
 }
 
