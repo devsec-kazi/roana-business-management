@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { collection, onSnapshot, orderBy, query, Timestamp } from 'firebase/firestore';
-import { format, endOfDay, endOfMonth, endOfWeek, startOfDay, startOfMonth, startOfWeek, subDays } from 'date-fns';
+import { format, endOfDay, endOfMonth, endOfWeek, startOfDay, startOfMonth, startOfWeek } from 'date-fns';
 import { Download, FileSpreadsheet, FileText } from 'lucide-react';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -36,6 +36,25 @@ function csvCell(value: string | number) {
   return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
+function getInvoiceRows(invoices: SalesInvoice[]) {
+  return invoices.map((invoice) => [
+    format(asDate(invoice.date), 'dd MMM yyyy'),
+    invoice.customerName || '—',
+    Number(invoice.totalAmount || 0).toLocaleString(),
+    Number(invoice.advanceAmount || 0).toLocaleString(),
+    Number(invoice.dueAmount ?? Math.max(0, Number(invoice.totalAmount || 0) - Number(invoice.advanceAmount || 0))).toLocaleString(),
+    invoice.paymentMethod || 'Not specified',
+  ]);
+}
+
+function getInvoiceTotals(invoices: SalesInvoice[]) {
+  return invoices.reduce((result, invoice) => ({
+    total: result.total + Number(invoice.totalAmount || 0),
+    advance: result.advance + Number(invoice.advanceAmount || 0),
+    due: result.due + Number(invoice.dueAmount ?? Math.max(0, Number(invoice.totalAmount || 0) - Number(invoice.advanceAmount || 0))),
+  }), { total: 0, advance: 0, due: 0 });
+}
+
 export function SalesReports() {
   const [invoices, setInvoices] = useState<SalesInvoice[]>([]);
   const [rangeMode, setRangeMode] = useState<RangeMode>('daily');
@@ -67,40 +86,60 @@ export function SalesReports() {
     })
     .sort((a, b) => asDate(a.date).getTime() - asDate(b.date).getTime()), [invoices, dateRange]);
 
-  const totals = useMemo(() => reportRows.reduce((result, invoice) => ({
-    total: result.total + Number(invoice.totalAmount || 0),
-    advance: result.advance + Number(invoice.advanceAmount || 0),
-    due: result.due + Number(invoice.dueAmount ?? Math.max(0, Number(invoice.totalAmount || 0) - Number(invoice.advanceAmount || 0))),
-  }), { total: 0, advance: 0, due: 0 }), [reportRows]);
+  const dailyRange = useMemo(() => {
+    const date = new Date(`${selectedDate}T12:00:00`);
+    return { start: startOfDay(date), end: endOfDay(date) };
+  }, [selectedDate]);
 
+  const dailyInvoices = useMemo(() => invoices
+    .filter((invoice) => {
+      const date = asDate(invoice.date);
+      return !Number.isNaN(date.getTime()) && date >= dailyRange.start && date <= dailyRange.end;
+    })
+    .sort((a, b) => asDate(a.date).getTime() - asDate(b.date).getTime()), [invoices, dailyRange]);
+
+  const totals = useMemo(() => getInvoiceTotals(reportRows), [reportRows]);
   const rangeLabel = `${format(dateRange.start, 'dd MMM yyyy')} - ${format(dateRange.end, 'dd MMM yyyy')}`;
-  const rows = reportRows.map((invoice) => [
-    format(asDate(invoice.date), 'dd MMM yyyy'),
-    invoice.customerName || '—',
-    Number(invoice.totalAmount || 0).toLocaleString(),
-    Number(invoice.advanceAmount || 0).toLocaleString(),
-    Number(invoice.dueAmount ?? Math.max(0, Number(invoice.totalAmount || 0) - Number(invoice.advanceAmount || 0))).toLocaleString(),
-    invoice.paymentMethod || 'Not specified',
-  ]);
+  const rows = getInvoiceRows(reportRows);
 
-  const downloadPdf = () => {
+  const downloadPdfForRange = (start: Date, end: Date, reportInvoices: SalesInvoice[], title: string, filePrefix: string) => {
+    if (!reportInvoices.length) {
+      toast.info('No sales found for this date range.');
+      return;
+    }
+
     const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+    const reportTotals = getInvoiceTotals(reportInvoices);
+    const isSingleDay = format(start, 'yyyyMMdd') === format(end, 'yyyyMMdd');
     pdf.setFont('helvetica', 'bold');
     pdf.setFontSize(18);
-    pdf.text('Sales Report', 14, 16);
+    pdf.setTextColor(90, 64, 0);
+    pdf.text(title, 14, 16);
     pdf.setFont('helvetica', 'normal');
     pdf.setFontSize(10);
-    pdf.text(rangeLabel, 14, 23);
-    pdf.text(`Sales: ${totals.total.toLocaleString()} BDT   Advance: ${totals.advance.toLocaleString()} BDT   Due: ${totals.due.toLocaleString()} BDT`, 14, 30);
+    pdf.setTextColor(60, 60, 60);
+    pdf.text(`${isSingleDay ? 'Date' : 'Period'}: ${isSingleDay ? format(start, 'dd MMMM yyyy') : `${format(start, 'dd MMM yyyy')} - ${format(end, 'dd MMM yyyy')}`}`, 14, 23);
+    pdf.text(`Sales: ${reportTotals.total.toLocaleString()} BDT   Advance: ${reportTotals.advance.toLocaleString()} BDT   Due: ${reportTotals.due.toLocaleString()} BDT`, 14, 30);
     autoTable(pdf, {
       startY: 36,
       head: [['Date', 'Name', 'Total Amount (BDT)', 'Advance (BDT)', 'Due (BDT)', 'Payment Method']],
-      body: rows,
+      body: getInvoiceRows(reportInvoices),
       theme: 'grid',
-      headStyles: { fillColor: [90, 16, 37], textColor: [255, 255, 255] },
+      headStyles: { fillColor: [197, 160, 40], textColor: [45, 35, 10] },
       styles: { fontSize: 9, cellPadding: 3 },
     });
-    pdf.save(`sales-report-${format(dateRange.start, 'yyyyMMdd')}-${format(dateRange.end, 'yyyyMMdd')}.pdf`);
+    pdf.save(`${filePrefix}-${format(start, 'yyyyMMdd')}-${format(end, 'yyyyMMdd')}.pdf`);
+  };
+
+  const downloadPdf = () => {
+    const reportTitle = rangeMode === 'daily' ? 'Daily Sales Report'
+      : rangeMode === 'weekly' ? 'Weekly Sales Report'
+        : rangeMode === 'monthly' ? 'Monthly Sales Report' : 'Custom Sales Report';
+    downloadPdfForRange(dateRange.start, dateRange.end, reportRows, reportTitle, 'sales-report');
+  };
+
+  const downloadDailyPdf = () => {
+    downloadPdfForRange(dailyRange.start, dailyRange.end, dailyInvoices, 'Daily Sales Report', 'daily-sales');
   };
 
   const downloadCsv = () => {
@@ -154,6 +193,19 @@ export function SalesReports() {
             </div>
           </div>
           <p className="text-sm text-muted-foreground">Showing {rangeLabel}</p>
+        </CardContent>
+      </Card>
+
+      <Card className="border-amber-200 bg-gradient-to-r from-amber-50 to-white shadow-sm">
+        <CardContent className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-[0.18em] text-amber-700">Quick download</p>
+            <h2 className="mt-1 text-lg font-bold text-primary">Daily Sales · {format(dailyRange.start, 'dd MMMM yyyy')}</h2>
+            <p className="mt-1 text-sm text-muted-foreground">{dailyInvoices.length} {dailyInvoices.length === 1 ? 'sale' : 'sales'} · {getInvoiceTotals(dailyInvoices).total.toLocaleString()} BDT total</p>
+          </div>
+          <Button type="button" onClick={downloadDailyPdf} disabled={!dailyInvoices.length} className="shrink-0 bg-amber-600 text-white hover:bg-amber-700">
+            <Download className="mr-2 h-4 w-4" />Download Daily Sales PDF
+          </Button>
         </CardContent>
       </Card>
 
