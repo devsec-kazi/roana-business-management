@@ -15,7 +15,8 @@ import {
   Settings,
   ShieldCheck,
   History,
-  Crown
+  Crown,
+  FileSpreadsheet
 } from 'lucide-react';
 import { Button } from './ui/button';
 import { cn } from '../lib/utils';
@@ -23,8 +24,8 @@ import { motion, AnimatePresence } from 'motion/react';
 
 interface LayoutProps {
   children: React.ReactNode;
-  activeTab: 'dashboard' | 'customers' | 'invoices' | 'history' | 'settings';
-  setActiveTab: (tab: 'dashboard' | 'customers' | 'invoices' | 'history' | 'settings') => void;
+  activeTab: 'dashboard' | 'customers' | 'invoices' | 'history' | 'sales-reports' | 'settings';
+  setActiveTab: (tab: 'dashboard' | 'customers' | 'invoices' | 'history' | 'sales-reports' | 'settings') => void;
   onLogout: () => void;
 }
 
@@ -78,6 +79,7 @@ export function Layout({ children, activeTab, setActiveTab, onLogout }: LayoutPr
     { id: 'customers', label: 'Client Database', icon: Users },
     { id: 'invoices', label: 'Invoice & Memo', icon: FileText },
     { id: 'history', label: 'Invoice History', icon: History },
+    { id: 'sales-reports', label: 'Sales & Reports', icon: FileSpreadsheet },
   ];
 
   return (
@@ -106,7 +108,7 @@ export function Layout({ children, activeTab, setActiveTab, onLogout }: LayoutPr
             return (
               <button
                 key={item.id}
-                onClick={() => setActiveTab(item.id as any)}
+                onClick={() => setActiveTab(item.id as LayoutProps['activeTab'])}
                 className={cn(
                   "w-full flex items-center gap-4 px-5 py-4 rounded-2xl transition-all duration-300 group text-left",
                   isActive 
