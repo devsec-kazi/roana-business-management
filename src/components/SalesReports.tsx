@@ -25,6 +25,7 @@ interface SalesInvoice {
 }
 
 type RangeMode = 'daily' | 'weekly' | 'monthly' | 'custom';
+type PaymentMethodFilter = 'all' | 'cash' | 'bank' | 'bkash';
 
 function asDate(value: SalesInvoice['date']): Date {
   if (value instanceof Timestamp) return value.toDate();
@@ -36,6 +37,14 @@ function csvCell(value: string | number) {
   return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
+function normalizePaymentMethod(method?: string): 'Cash' | 'Bank' | 'bKash' | 'Not specified' {
+  const normalized = (method || '').trim().toLowerCase();
+  if (normalized.includes('cash')) return 'Cash';
+  if (normalized.includes('bank')) return 'Bank';
+  if (normalized.includes('bkash') || normalized.includes('b-kash')) return 'bKash';
+  return 'Not specified';
+}
+
 function getInvoiceRows(invoices: SalesInvoice[]) {
   return invoices.map((invoice) => [
     format(asDate(invoice.date), 'dd MMM yyyy'),
@@ -43,7 +52,7 @@ function getInvoiceRows(invoices: SalesInvoice[]) {
     Number(invoice.totalAmount || 0).toLocaleString(),
     Number(invoice.advanceAmount || 0).toLocaleString(),
     Number(invoice.dueAmount ?? Math.max(0, Number(invoice.totalAmount || 0) - Number(invoice.advanceAmount || 0))).toLocaleString(),
-    invoice.paymentMethod || 'Not specified',
+    normalizePaymentMethod(invoice.paymentMethod),
   ]);
 }
 
@@ -58,6 +67,7 @@ function getInvoiceTotals(invoices: SalesInvoice[]) {
 export function SalesReports() {
   const [invoices, setInvoices] = useState<SalesInvoice[]>([]);
   const [rangeMode, setRangeMode] = useState<RangeMode>('daily');
+  const [paymentMethodFilter, setPaymentMethodFilter] = useState<PaymentMethodFilter>('all');
   const [selectedDate, setSelectedDate] = useState(format(new Date(), 'yyyy-MM-dd'));
   const [customStart, setCustomStart] = useState(format(new Date(), 'yyyy-MM-dd'));
   const [customEnd, setCustomEnd] = useState(format(new Date(), 'yyyy-MM-dd'));
@@ -82,9 +92,12 @@ export function SalesReports() {
   const reportRows = useMemo(() => invoices
     .filter((invoice) => {
       const date = asDate(invoice.date);
-      return !Number.isNaN(date.getTime()) && date >= dateRange.start && date <= dateRange.end;
+      const matchesDate = !Number.isNaN(date.getTime()) && date >= dateRange.start && date <= dateRange.end;
+      const method = normalizePaymentMethod(invoice.paymentMethod).toLowerCase();
+      const matchesMethod = paymentMethodFilter === 'all' || method === paymentMethodFilter;
+      return matchesDate && matchesMethod;
     })
-    .sort((a, b) => asDate(a.date).getTime() - asDate(b.date).getTime()), [invoices, dateRange]);
+    .sort((a, b) => asDate(a.date).getTime() - asDate(b.date).getTime()), [invoices, dateRange, paymentMethodFilter]);
 
   const dailyRange = useMemo(() => {
     const date = new Date(`${selectedDate}T12:00:00`);
@@ -94,17 +107,21 @@ export function SalesReports() {
   const dailyInvoices = useMemo(() => invoices
     .filter((invoice) => {
       const date = asDate(invoice.date);
-      return !Number.isNaN(date.getTime()) && date >= dailyRange.start && date <= dailyRange.end;
+      const matchesDate = !Number.isNaN(date.getTime()) && date >= dailyRange.start && date <= dailyRange.end;
+      const method = normalizePaymentMethod(invoice.paymentMethod).toLowerCase();
+      const matchesMethod = paymentMethodFilter === 'all' || method === paymentMethodFilter;
+      return matchesDate && matchesMethod;
     })
-    .sort((a, b) => asDate(a.date).getTime() - asDate(b.date).getTime()), [invoices, dailyRange]);
+    .sort((a, b) => asDate(a.date).getTime() - asDate(b.date).getTime()), [invoices, dailyRange, paymentMethodFilter]);
 
   const totals = useMemo(() => getInvoiceTotals(reportRows), [reportRows]);
   const rangeLabel = `${format(dateRange.start, 'dd MMM yyyy')} - ${format(dateRange.end, 'dd MMM yyyy')}`;
   const rows = getInvoiceRows(reportRows);
+  const paymentMethodLabel = paymentMethodFilter === 'all' ? 'All payment methods' : `Payment: ${paymentMethodFilter === 'bkash' ? 'bKash' : paymentMethodFilter[0].toUpperCase() + paymentMethodFilter.slice(1)}`;
 
   const downloadPdfForRange = (start: Date, end: Date, reportInvoices: SalesInvoice[], title: string, filePrefix: string) => {
     if (!reportInvoices.length) {
-      toast.info('No sales found for this date range.');
+      toast.info('No sales found for this date range and payment method.');
       return;
     }
 
@@ -119,7 +136,7 @@ export function SalesReports() {
     pdf.setFontSize(10);
     pdf.setTextColor(60, 60, 60);
     pdf.text(`${isSingleDay ? 'Date' : 'Period'}: ${isSingleDay ? format(start, 'dd MMMM yyyy') : `${format(start, 'dd MMM yyyy')} - ${format(end, 'dd MMM yyyy')}`}`, 14, 23);
-    pdf.text(`Sales: ${reportTotals.total.toLocaleString()} BDT   Advance: ${reportTotals.advance.toLocaleString()} BDT   Due: ${reportTotals.due.toLocaleString()} BDT`, 14, 30);
+    pdf.text(`${paymentMethodLabel}   |   Sales: ${reportTotals.total.toLocaleString()} BDT   Advance: ${reportTotals.advance.toLocaleString()} BDT   Due: ${reportTotals.due.toLocaleString()} BDT`, 14, 30);
     autoTable(pdf, {
       startY: 36,
       head: [['Date', 'Name', 'Total Amount (BDT)', 'Advance (BDT)', 'Due (BDT)', 'Payment Method']],
@@ -128,7 +145,7 @@ export function SalesReports() {
       headStyles: { fillColor: [197, 160, 40], textColor: [45, 35, 10] },
       styles: { fontSize: 9, cellPadding: 3 },
     });
-    pdf.save(`${filePrefix}-${format(start, 'yyyyMMdd')}-${format(end, 'yyyyMMdd')}.pdf`);
+    pdf.save(`${filePrefix}-${paymentMethodFilter}-${format(start, 'yyyyMMdd')}-${format(end, 'yyyyMMdd')}.pdf`);
   };
 
   const downloadPdf = () => {
@@ -150,7 +167,7 @@ export function SalesReports() {
     const url = URL.createObjectURL(new Blob([`\uFEFF${content}`], { type: 'text/csv;charset=utf-8;' }));
     const link = document.createElement('a');
     link.href = url;
-    link.download = `sales-report-${format(dateRange.start, 'yyyyMMdd')}-${format(dateRange.end, 'yyyyMMdd')}.csv`;
+    link.download = `sales-report-${paymentMethodFilter}-${format(dateRange.start, 'yyyyMMdd')}-${format(dateRange.end, 'yyyyMMdd')}.csv`;
     link.click();
     URL.revokeObjectURL(url);
   };
@@ -166,7 +183,7 @@ export function SalesReports() {
       <Card className="border-border shadow-sm">
         <CardHeader><CardTitle className="text-lg">Report period</CardTitle></CardHeader>
         <CardContent className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-end">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 items-end">
             <div className="space-y-1.5">
               <Label>Sales period</Label>
               <Select value={rangeMode} onValueChange={(value) => setRangeMode(value as RangeMode)}>
@@ -187,12 +204,24 @@ export function SalesReports() {
                 <div className="space-y-1.5"><Label htmlFor="sales-report-end">To</Label><Input id="sales-report-end" type="date" value={customEnd} min={customStart} onChange={(event) => setCustomEnd(event.target.value)} /></div>
               </>
             )}
-            <div className="flex gap-2 sm:col-span-2 lg:col-span-1">
+            <div className="space-y-1.5">
+              <Label>Payment method</Label>
+              <Select value={paymentMethodFilter} onValueChange={(value) => setPaymentMethodFilter(value as PaymentMethodFilter)}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All methods</SelectItem>
+                  <SelectItem value="cash">Cash</SelectItem>
+                  <SelectItem value="bank">Bank</SelectItem>
+                  <SelectItem value="bkash">bKash</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex gap-2">
               <Button type="button" onClick={downloadPdf} disabled={!reportRows.length} className="flex-1"><Download className="h-4 w-4 mr-2" />Download PDF</Button>
               <Button type="button" variant="outline" onClick={downloadCsv} disabled={!reportRows.length} aria-label="Download CSV"><FileSpreadsheet className="h-4 w-4" /></Button>
             </div>
           </div>
-          <p className="text-sm text-muted-foreground">Showing {rangeLabel}</p>
+          <p className="text-sm text-muted-foreground">Showing {rangeLabel} · {paymentMethodLabel}</p>
         </CardContent>
       </Card>
 
@@ -201,7 +230,7 @@ export function SalesReports() {
           <div>
             <p className="text-xs font-bold uppercase tracking-[0.18em] text-amber-700">Quick download</p>
             <h2 className="mt-1 text-lg font-bold text-primary">Daily Sales · {format(dailyRange.start, 'dd MMMM yyyy')}</h2>
-            <p className="mt-1 text-sm text-muted-foreground">{dailyInvoices.length} {dailyInvoices.length === 1 ? 'sale' : 'sales'} · {getInvoiceTotals(dailyInvoices).total.toLocaleString()} BDT total</p>
+            <p className="mt-1 text-sm text-muted-foreground">{paymentMethodLabel} · {dailyInvoices.length} {dailyInvoices.length === 1 ? 'sale' : 'sales'} · {getInvoiceTotals(dailyInvoices).total.toLocaleString()} BDT total</p>
           </div>
           <Button type="button" onClick={downloadDailyPdf} disabled={!dailyInvoices.length} className="shrink-0 bg-amber-600 text-white hover:bg-amber-700">
             <Download className="mr-2 h-4 w-4" />Download Daily Sales PDF
@@ -220,7 +249,7 @@ export function SalesReports() {
       <Card className="overflow-hidden border-border shadow-sm">
         <CardHeader className="border-b"><CardTitle className="flex items-center gap-2"><FileText className="h-5 w-5" />Sales entries ({reportRows.length})</CardTitle></CardHeader>
         <CardContent className="p-0">
-          {reportRows.length === 0 ? <p className="p-8 text-center text-sm text-muted-foreground">No sales found for this period.</p> : (
+          {reportRows.length === 0 ? <p className="p-8 text-center text-sm text-muted-foreground">No sales found for this period and payment method.</p> : (
             <div className="overflow-x-auto">
               <table className="w-full min-w-[700px] text-sm">
                 <thead className="bg-muted/60"><tr>{['Date', 'Name', 'Total Amount', 'Advance', 'Due', 'Payment Method'].map((heading) => <th key={heading} className="px-4 py-3 text-left font-semibold text-primary">{heading}</th>)}</tr></thead>
@@ -230,7 +259,7 @@ export function SalesReports() {
                   <td className="px-4 py-3">{Number(invoice.totalAmount || 0).toLocaleString()} BDT</td>
                   <td className="px-4 py-3">{Number(invoice.advanceAmount || 0).toLocaleString()} BDT</td>
                   <td className="px-4 py-3">{Number(invoice.dueAmount ?? Math.max(0, Number(invoice.totalAmount || 0) - Number(invoice.advanceAmount || 0))).toLocaleString()} BDT</td>
-                  <td className="px-4 py-3">{invoice.paymentMethod || 'Not specified'}</td>
+                  <td className="px-4 py-3">{normalizePaymentMethod(invoice.paymentMethod)}</td>
                 </tr>)}</tbody>
               </table>
             </div>
