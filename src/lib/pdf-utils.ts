@@ -31,6 +31,7 @@ export interface PdfInvoiceData {
   advancePercentage?: number;
   advanceAmount?: number;
   dueAmount?: number;
+  paymentMethod?: string;
   paymentStatus?: 'Paid' | 'Due' | string;
 }
 
@@ -319,24 +320,30 @@ export async function generateInvoicePDF(
   pdfDoc.setTextColor(0, 0, 0);
   pdfDoc.text(`${advAmt.toLocaleString()} BDT`, 195, finalY + 8, { align: 'right' });
 
+  pdfDoc.setFontSize(9);
+  pdfDoc.setTextColor(100, 116, 139);
+  pdfDoc.text('PAYMENT RECEIVED BY:', summaryX, finalY + 14);
+  pdfDoc.setTextColor(0, 0, 0);
+  pdfDoc.text(String(invoiceData.paymentMethod || 'Not specified'), 195, finalY + 14, { align: 'right' });
+
   pdfDoc.setDrawColor(226, 232, 240);
   pdfDoc.setLineWidth(0.1);
-  pdfDoc.line(summaryX, finalY + 12, 195, finalY + 12);
+  pdfDoc.line(summaryX, finalY + 18, 195, finalY + 18);
 
   pdfDoc.setFontSize(11);
   pdfDoc.setTextColor(0, 0, 0);
-  pdfDoc.text(payStatus === 'Paid' ? 'TOTAL PAID:' : 'DUE AMOUNT:', summaryX, finalY + 18);
+  pdfDoc.text(payStatus === 'Paid' ? 'TOTAL PAID:' : 'DUE AMOUNT:', summaryX, finalY + 24);
 
   if (payStatus === 'Paid') {
     pdfDoc.setTextColor(34, 197, 94);
   } else {
     pdfDoc.setTextColor(220, 38, 38);
   }
-  pdfDoc.text(`${(payStatus === 'Paid' ? currentTotal : dueAmt).toLocaleString()} BDT`, 195, finalY + 18, {
+  pdfDoc.text(`${(payStatus === 'Paid' ? currentTotal : dueAmt).toLocaleString()} BDT`, 195, finalY + 24, {
     align: 'right',
   });
 
-  const paymentInfoY = finalY + 30;
+  const paymentInfoY = finalY + 36;
   const leftBoxX = 15;
   const rightBoxX = 105;
   const infoBoxWidth = 90;

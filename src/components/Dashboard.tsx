@@ -65,6 +65,24 @@ interface Invoice {
   totalAmount: number;
   date: Timestamp;
   status: string;
+  advanceAmount?: number;
+  dueAmount?: number;
+  paymentMethod?: string;
+  paymentStatus?: 'Paid' | 'Due';
+}
+
+function getReceivedAmount(invoice: Invoice): number {
+  if (invoice.advanceAmount !== undefined) return Number(invoice.advanceAmount || 0);
+  if (invoice.paymentStatus === 'Paid') return Number(invoice.totalAmount || 0);
+  return Number(invoice.dueAmount ?? invoice.totalAmount) === 0 ? Number(invoice.totalAmount || 0) : 0;
+}
+
+function normalizePaymentMethod(method?: string): 'Cash' | 'Bank' | 'bKash' | 'Not specified' {
+  const normalized = (method || '').trim().toLowerCase();
+  if (normalized.includes('cash')) return 'Cash';
+  if (normalized.includes('bank')) return 'Bank';
+  if (normalized.includes('bkash') || normalized.includes('b-kash')) return 'bKash';
+  return 'Not specified';
 }
 
 export function Dashboard() {
@@ -127,7 +145,7 @@ export function Dashboard() {
       
       setInvoices(invoiceData);
       
-      const totalRev = invoiceData.reduce((sum, inv) => sum + (inv.totalAmount || 0), 0);
+      const totalRev = invoiceData.reduce((sum, inv) => sum + getReceivedAmount(inv), 0);
       setStats(prev => ({ 
         ...prev, 
         totalInvoices: snapshot.size,
@@ -153,13 +171,13 @@ export function Dashboard() {
       if (!inv.date) return;
       const date = inv.date.toDate();
       if (salesFilter === 'today' && isSameDay(date, now)) {
-        filtered += inv.totalAmount || 0;
+        filtered += getReceivedAmount(inv);
       } else if (salesFilter === 'month' && isSameMonth(date, now)) {
-        filtered += inv.totalAmount || 0;
+        filtered += getReceivedAmount(inv);
       } else if (salesFilter === 'year' && isSameYear(date, now)) {
-        filtered += inv.totalAmount || 0;
+        filtered += getReceivedAmount(inv);
       } else if (salesFilter === 'total') {
-        filtered += inv.totalAmount || 0;
+        filtered += getReceivedAmount(inv);
       }
     });
 
@@ -182,7 +200,7 @@ export function Dashboard() {
           const date = inv.date.toDate();
           return date.getMonth() === month.getMonth() && date.getFullYear() === month.getFullYear();
         })
-        .reduce((sum, inv) => sum + (inv.totalAmount || 0), 0);
+        .reduce((sum, inv) => sum + getReceivedAmount(inv), 0);
 
       return {
         name: monthStr,
@@ -190,6 +208,22 @@ export function Dashboard() {
       };
     });
   }, [invoices]);
+
+  const receivedByMethod = useMemo(() => {
+    const now = new Date();
+    return invoices.reduce((totals, invoice) => {
+      if (!invoice.date) return totals;
+      const date = invoice.date.toDate();
+      const isInRange = salesFilter === 'today' ? isSameDay(date, now)
+        : salesFilter === 'month' ? isSameMonth(date, now)
+          : salesFilter === 'year' ? isSameYear(date, now) : true;
+      if (!isInRange) return totals;
+
+      const method = normalizePaymentMethod(invoice.paymentMethod);
+      if (method !== 'Not specified') totals[method] += getReceivedAmount(invoice);
+      return totals;
+    }, { Cash: 0, Bank: 0, bKash: 0 });
+  }, [invoices, salesFilter]);
 
   const completeReminder = async (id: string) => {
     try {
@@ -291,7 +325,7 @@ export function Dashboard() {
             <DollarSign className="h-20 w-20" />
           </div>
           <CardHeader className="flex flex-row items-center justify-between pb-1 p-4 relative z-10">
-            <CardTitle className="text-[9px] font-bold uppercase tracking-[0.2em] text-primary-foreground/60">Revenue</CardTitle>
+            <CardTitle className="text-[9px] font-bold uppercase tracking-[0.2em] text-primary-foreground/60">Payment Received</CardTitle>
             <Select value={salesFilter} onValueChange={(v: any) => setSalesFilter(v)}>
               <SelectTrigger className="w-[90px] h-7 bg-black/20 border-none text-[9px] font-bold uppercase tracking-widest rounded-lg backdrop-blur-sm">
                 <SelectValue placeholder="Filter" />
@@ -312,6 +346,11 @@ export function Dashboard() {
                 {salesFilter === 'total' ? 'Lifetime' : `${salesFilter}`}
               </p>
             </div>
+            <div className="mt-3 grid grid-cols-3 gap-2 border-t border-primary-foreground/15 pt-2 text-[9px] font-bold">
+              <span>Cash {receivedByMethod.Cash.toLocaleString()}</span>
+              <span>Bank {receivedByMethod.Bank.toLocaleString()}</span>
+              <span>bKash {receivedByMethod.bKash.toLocaleString()}</span>
+            </div>
           </CardContent>
         </Card>
         <StatCard 
@@ -328,7 +367,7 @@ export function Dashboard() {
           <CardHeader className="flex flex-row items-center justify-between">
             <div>
               <CardTitle className="text-xl font-sans font-bold text-primary">Sales Performance</CardTitle>
-              <CardDescription>Monthly revenue trends for the last 6 months.</CardDescription>
+              <CardDescription>Monthly payments received for the last 6 months.</CardDescription>
             </div>
             <div className="h-10 w-10 rounded-xl bg-muted flex items-center justify-center text-primary">
               <BarChart3 className="h-5 w-5" />

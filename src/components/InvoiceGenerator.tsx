@@ -149,6 +149,7 @@ export function InvoiceGenerator({
   const [advancePercentage, setAdvancePercentage] = useState<number>(25);
   const [advanceMode, setAdvanceMode] = useState<'percent' | 'manual'>('percent');
   const [manualAdvanceAmount, setManualAdvanceAmount] = useState<number>(0);
+  const [paymentMethod, setPaymentMethod] = useState('');
   const [bkashNumber, setBkashNumber] = useState('01892799997');
   const [paymentInstructions, setPaymentInstructions] = useState("Please use 'Make Payment' option in your bKash app.");
   const [paymentNote, setPaymentNote] = useState('Thank you!');
@@ -351,9 +352,12 @@ export function InvoiceGenerator({
   };
 
   const markAsPaid = async (id: string) => {
+    const invoice = invoices.find((item) => item.id === id);
+    if (!invoice) return;
     try {
       await updateDoc(doc(db, 'invoices', id), {
         paymentStatus: 'Paid',
+        advanceAmount: invoice.totalAmount,
         dueAmount: 0
       });
       toast.success("Invoice marked as Paid");
@@ -417,6 +421,7 @@ export function InvoiceGenerator({
           advancePercentage: advPercentRepr,
           advanceAmount: advAmt,
           dueAmount: dueAmt,
+          paymentMethod: invoiceData?.paymentMethod || paymentMethod,
           paymentStatus: invoiceData?.paymentStatus ?? 'Due',
         },
         currentCustomer
@@ -450,6 +455,11 @@ export function InvoiceGenerator({
       return;
     }
 
+    if (!paymentMethod) {
+      toast.error("Please select how the payment was received.");
+      return;
+    }
+
     setLoading(true);
     
     const advAmt = advanceMode === 'percent' 
@@ -468,6 +478,7 @@ export function InvoiceGenerator({
       advancePercentage: finalPercentage,
       advanceAmount: advAmt,
       dueAmount: dueAmt,
+      paymentMethod,
       date: new Date().toISOString(),
       status: 'pending_sync'
     };
@@ -517,11 +528,11 @@ export function InvoiceGenerator({
           date: Timestamp.now(),
           items: items.map(({ id, ...rest }) => rest),
           totalAmount,
-          paymentMethod: 'Bkash Merchant',
+          paymentMethod,
           advancePercentage: finalPercentage,
           advanceAmount: advAmt,
           dueAmount: dueAmt,
-          paymentStatus: 'Due',
+          paymentStatus: dueAmt === 0 ? 'Paid' : 'Due',
           createdAt: Timestamp.now()
         });
         
@@ -537,11 +548,11 @@ export function InvoiceGenerator({
         date: Timestamp.now(),
         items: items.map(({ id, ...rest }) => rest),
         totalAmount,
-        paymentMethod: 'Bkash Merchant',
+        paymentMethod,
         advancePercentage: finalPercentage,
         advanceAmount: advAmt,
         dueAmount: dueAmt,
-        paymentStatus: 'Due'
+        paymentStatus: dueAmt === 0 ? 'Paid' : 'Due'
       });
 
       if (pdfSuccess) {
@@ -549,6 +560,7 @@ export function InvoiceGenerator({
         setItems([{ id: Date.now().toString(), product: '', category: PRODUCT_CATEGORIES[0], quantity: 0, costPerProduct: 0, total: 0 }]);
         setSelectedCustomerId('');
         setCustomerSearch('');
+        setPaymentMethod('');
         generateNextInvoiceNo();
         localStorage.removeItem('last_invoice_draft');
       }
@@ -939,6 +951,21 @@ export function InvoiceGenerator({
                               </div>
                             </div>
                           )}
+                          <div className="space-y-1.5 border-t border-border pt-4">
+                            <Label htmlFor="invoice-payment-method" className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+                              Payment received by
+                            </Label>
+                            <Select value={paymentMethod} onValueChange={setPaymentMethod}>
+                              <SelectTrigger id="invoice-payment-method" className="h-10 border-border bg-card">
+                                <SelectValue placeholder="Select Cash, Bank, or bKash" />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="Cash">Cash</SelectItem>
+                                <SelectItem value="Bank">Bank</SelectItem>
+                                <SelectItem value="bKash">bKash</SelectItem>
+                              </SelectContent>
+                            </Select>
+                          </div>
                         </div>
                       {/* Enhanced Financial Status Visibility */}
                       <div className="p-6 rounded-3xl bg-card text-card-foreground shadow-xl relative overflow-hidden border border-border group">
@@ -1108,6 +1135,9 @@ export function InvoiceGenerator({
                                   : "bg-red-100 text-red-700 border border-red-200"
                               )}>
                                 {inv.paymentStatus === 'Paid' ? 'Paid' : `Due: ${inv.dueAmount?.toLocaleString()} BDT`}
+                              </span>
+                              <span className="px-2 py-1 rounded-full bg-primary/10 text-[10px] font-bold text-primary w-fit">
+                                Received by: {inv.paymentMethod || 'Not specified'}
                               </span>
                             </div>
                           </TableCell>
