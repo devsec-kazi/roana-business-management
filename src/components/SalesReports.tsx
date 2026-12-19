@@ -169,7 +169,7 @@ export function SalesReports() {
     const url = URL.createObjectURL(new Blob([`\uFEFF${content}`], { type: 'text/csv;charset=utf-8;' }));
     const link = document.createElement('a');
     link.href = url;
-    link.download = `sales-report-${paymentMethodFilter}-${format(dateRange.start, 'yyyyMMdd')}-${format(dateRange.end, 'yyyyMMdd')}.csv`;
+    link.download = `sales-report-${paymentMethodFilter}-${format(dateRange.start, ' dd-MM-yy')}-${format(dateRange.end, 'dd-MM-yy')}.csv`;
     link.click();
     URL.revokeObjectURL(url);
   };
